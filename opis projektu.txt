@@ -1,0 +1,47 @@
+## 1. Wybór próbek do analizy:
+Do analizy wybrano próbki reprezentujące dwie grupy biologiczne:
+WT: SRR031716, SRR031719, SRR031724 
+oraz MT: : SRR031714, SRR031717, SRR031718,
+co pozwala na bezpośrednie porównanie różnic w ekspresji genów między warunkiem kontrolnym a mutantem. Zestaw próbek został dobrany tak, aby obejmował równą liczbę replikacji biologicznych w każdej grupie, zapewniając wiarygodność statystyczną i możliwość identyfikacji istotnych zmian ekspresji.
+
+## 2. Kontrola jakości odczytów
+Do oceny jakości surowych odczytów wykorzystano program FastQC oraz zbiorczy raport MultiQC.
+Próbki charakteryzują się stabilnym poziomem GC (48–55%) oraz dużą liczbą odczytów, co wskazuje na dobrą jakość i kompletność danych wejściowych do dalszej analizy transkryptomicznej. Poziom duplikacji jest umiarkowany (13–45%) i mieści się w typowym zakresie dla danych RNA‑seq, co sugeruje brak poważnych artefaktów technicznych wpływających na wiarygodność wyników.
+
+## 3. Przycinanie sekwencji:
+1. Do wstępnego oczyszczania odczytów zastosowano program fastp, który automatycznie usuwa sekwencje adapterowe, przycina niskiej jakości końcówki oraz filtruje odczyty niespełniające kryteriów jakości.
+2. Dla każdej próbki wygenerowano raport HTML i JSON, a odczyty po przycięciu zapisano w katalogu trimmed/, co umożliwiło dalszą analizę na danych o wyższej jakości.
+
+### Ponowna kontrola jakości odczyt\pw
+1. Po przycinaniu odczytów liczba sekwencji pozostała zbliżona do wartości początkowych, natomiast usunięto krótkie i niskiej jakości fragmenty, co poprawiło ogólną jakość danych.
+2. Raporty FastQC po przycinaniu wykazały brak sygnału adapterów oraz bardziej jednorodny rozkład jakości na końcach odczytów w porównaniu z danymi surowymi.
+
+## 4. Analiza STAR w programie GALAXY
+Mapowanie odczytów RNA‑seq wykonano w środowisku Galaxy przy użyciu algorytmu STAR, z wykorzystaniem genomu referencyjnego Drosophila melanogaster oraz odpowiadającej mu adnotacji GTF (Drosophila_melanogaster.BDGP6.54.115.gtf). 
+Dla każdej próbki wygenerowano plik wynikowy zawierający liczbę odczytów poprawnie zmapowanych, niezmapowanych, wielokrotnie mapujących się oraz odczytów niespełniających kryteriów przypisania do cech genomowych. Odsetek poprawnie zmapowanych odczytów wynosił 70–85%, co jest typowe dla danych RNA‑seq i potwierdza dobrą jakość mapowania.
+
+Statystyki mapowania wskazują, że większość odczytów została poprawnie przypisana do genomu, natomiast część odczytów trafiła do kategorii N_unmapped, N_multimapping lub N_noFeature, co jest typowe dla danych RNA‑seq i wynika m.in. z obecności sekwencji niskiej jakości, powtórzeń lub regionów nieopisanych w adnotacji.
+
+## 5. Analiza regionu 4:669,225–669,273 w programie IGV
+1. W wybranym regionie genomowym widoczne jest równomierne pokrycie odczytami, a większość z nich mapuje się poprawnie i spójnie względem sekwencji referencyjnej.
+2. Pojedyncze kolorowe nukleotydy w odczytach wskazują na potencjalne warianty lub niezgodności z genomem referencyjnym, jednak ich liczba jest niewielka i nie zaburza ogólnego obrazu mapowania.
+3. Jakość mapowania jest wysoka, co potwierdza brak większych przerw w pokryciu oraz zgodność kierunku i struktury odczytów z adnotacją genomową.
+
+## 6. Sprawdzanie biblioteki RNA
+ Zgodnie z metadanymi GEO, zastosowana biblioteka RNA została przygotowana jako poly‑A oraz w trybie stranded, co oznacza zachowanie informacji o kierunkowości transkryptów. Opis eksperymentu jednoznacznie wskazuje, że jest to biblioteka reverse‑stranded (fr‑firststrand). Informacja o kierunkowości biblioteki została uwzględniona podczas konfiguracji narzędzia featureCounts.
+
+## 7. Utworzenie macierzy zliczeń
+Macierz zliczeń genów utworzono za pomocą narzędzia featureCounts, wykorzystując adnotację GTF dla Drosophila melanogaster. Wynikowa tabela zawierała liczbę odczytów przypisanych do każdego genu dla wszystkich sześciu próbek.
+
+## 8. Analiza różnicowa ekspresji za pomocą DESeq2
+Analizę różnicowej ekspresji przeprowadzono przy użyciu pakietu DESeq2, wykorzystując Analizę różnicowej ekspresji przeprowadzono przy użyciu pakietu DESeq2, wykorzystując surowe zliczenia genów wygenerowane narzędziem featureCounts. Ze względu na brak istotnych statystycznie genów (większość padj ≈ 1), do dalszej analizy funkcjonalnej wykorzystano geny o najniższych wartościach p‑value (top 100), co jest standardową praktyką przy małej liczbie replikacji i ograniczonej mocy statystycznej. Analiza PCA potwierdziła rozdzielenie próbek zgodnie z warunkami eksperymentalnymi, a heatmapa najbardziej zmiennych genów odzwierciedlała różnice między grupami.
+
+## 9. Anotacja wyników
+Anotację funkcjonalną genów przeprowadzono z wykorzystaniem baz FlyBase i UniProt. Dla genów o najniższych wartościach p‑value zidentyfikowano przypisane im funkcje biologiczne, lokalizacje komórkowe oraz potencjalne role w procesach komórkowych. Wyniki anotacji stanowiły podstawę do dalszej analizy GO.
+
+
+## 10. Analizy wyższego rzędu
+W celu identyfikacji dominujących procesów biologicznych przeprowadzono analizę wzbogacenia GO (Gene Ontology), obejmującą kategorie Biological Process, Molecular Function oraz Cellular Component. Wyniki GO zostały następnie uszczegółowione w dedykowanej sekcji analizy ontologii genów.
+
+### Analiza Ontologii genów
+Analiza ontologii genów (GO) wykonana w DAVID wykazała wzbogacenie procesów związanych z protein folding oraz cell differentiation, co sugeruje udział genów różnicowo eksprymowanych w regulacji dojrzewania komórek oraz utrzymaniu prawidłowej struktury białek. W kategorii Molecular Function dominował termin unfolded protein binding, wskazujący na aktywność białek opiekuńczych i mechanizmy odpowiedzi na stres proteostatyczny. W ramach Cellular Component wzbogacone zostały fusome oraz nucleus, co odzwierciedla udział analizowanych genów w strukturach związanych z organizacją komórkową i procesami jądrowymi.

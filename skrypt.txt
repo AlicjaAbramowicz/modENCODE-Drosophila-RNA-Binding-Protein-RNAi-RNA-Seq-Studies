@@ -1,0 +1,187 @@
+# 1. Kontrola jakości surowych odczytów
+fastqc SRR031714.fastq.gz SRR031716.fastq.gz SRR031717.fastq.gz SRR031718.fastq.gz SRR031719.fastq.gz SRR031724.fastq.gz \
+  -o fastqc/
+
+multiqc fastqc/ -o multiqc/
+
+# 2. Przykładowe polecenie do wycinania adapterow:
+trimmomatic SE -threads 4 -phred33 \
+  SRR031714.fastq.gz SRR031714_trimmed.fastq.gz \
+  ILLUMINACLIP:TruSeq3-SE.fa:2:30:10 \
+  LEADING:20 TRAILING:20 SLIDINGWINDOW:5:20 MINLEN:50
+
+
+
+# 3. Przycinanie odczytów 
+for f in fastq/*.fastq.gz; do
+    base=$(basename $f .fastq.gz)
+    fastp -i $f -o trimmed/${base}_trimmed.fastq.gz \
+          --html logs/${base}_fastp.html \
+          --json logs/${base}_fastp.json
+done
+
+# Ponowna kontrola jakości odczytów
+fastqc trimmed/*.fastq.gz  -o fastqc/trimmed
+
+multiqc fastqc/trimmed -o multiqc/trimmed
+
+# Przykładowe polecenie analizy STAR - analizy dokonano za pomocą programu GALAXY
+
+STAR --runThreadN 8 \
+     --runMode genomeGenerate \
+     --genomeDir star_index/ \
+     --genomeFastaFiles genome.fa \
+     --sjdbGTFfile annotation.gtf \
+     --sjdbOverhang 49
+
+STAR --runThreadN 8 \
+     --genomeDir star_index/ \
+     --readFilesIn SRR031714_trimmed.fastq.gz \
+     --readFilesCommand zcat \
+     --outFileNamePrefix mapped/SRR031714_ \
+     --outSAMtype BAM SortedByCoordinate
+
+## Przykładowy kod do utworzenia macierzy zliczeń - analizy dokonano za pomocą programu GALAXY
+featureCounts -T 8 \
+  -a annotation.gtf \
+  -o counts.txt \
+  -s 2 \
+  -t exon \
+  -g gene_id \
+  WT_rep1.bam WT_rep2.bam MT_rep1.bam MT_rep2.bam
+
+
+## Kod w języku R
+
+library(tidyverse)
+library(pheatmap)
+library(ggplot2)
+library(tibble)
+
+# 1. Wczytanie wyników DESeq2
+plik_res <- "DESeq2_result_file.tabular"
+if(!file.exists(plik_res)) stop("Brak pliku: DESeq2_result_file.tabular")
+
+res <- read.delim(plik_res, header = TRUE, sep = "\t", stringsAsFactors = FALSE)
+colnames(res) <- c(
+  "gene",
+  "baseMean",
+  "log2FoldChange",
+  "lfcSE",
+  "stat",
+  "pvalue",
+  "padj"
+)
+
+# 2. WYBÓR GENÓW DO ANALIZY — top 100 wg p-value
+genes_filtered <- res %>%
+  arrange(pvalue) %>%
+  slice(1:100) %>%
+  pull(gene)
+
+if(length(genes_filtered) == 0) stop("Brak genów do analizy (lista pusta).")
+
+# 3. Wczytanie macierzy VST
+plik_vst <- "VST_Normalized_counts.tabular"
+if(!file.exists(plik_vst)) stop("Brak pliku: VST_Normalized_counts.tabular")
+
+vst <- read.delim(plik_vst, header = TRUE, sep = "\t", stringsAsFactors = FALSE, check.names = FALSE)
+if(colnames(vst)[1] != "gene") colnames(vst)[1] <- "gene"
+
+# 4. Oczyszczenie identyfikatorów genów
+vst_clean <- vst %>% filter(grepl("^FBgn", gene))
+if(nrow(vst_clean) == 0) stop("Brak genów FBgn w pliku VST")
+
+# 5. Podzbiór VST zgodny z genes_filtered
+vst_sub <- vst_clean %>%
+  filter(gene %in% genes_filtered) %>%
+  arrange(match(gene, genes_filtered))
+
+if(nrow(vst_sub) == 0) stop("Brak wspólnych genów między genes_filtered a VST")
+
+mat <- vst_sub %>% column_to_rownames("gene") %>% as.matrix()
+
+# 6. Mapowanie próbek na grupy
+sample_group_map <- tibble(
+  sample = c("SRR031724","SRR031719","SRR031718","SRR031717","SRR031716","SRR031714"),
+  Grupa  = c("WT","WT","MT","MT","WT","MT")
+)
+
+# 7. Utworzenie ramki adnotacji
+sample_names <- colnames(mat)
+annotation_col <- data.frame(
+  Grupa = sapply(sample_names, function(sn) {
+    hits <- sample_group_map$Grupa[sapply(sample_group_map$sample, function(p) grepl(p, sn))]
+    if(length(hits) == 0) return(NA_character_)
+    hits[1]
+  }),
+  stringsAsFactors = FALSE
+)
+rownames(annotation_col) <- sample_names
+
+if(any(is.na(annotation_col$Grupa))) {
+  cat("Nieprzypisane próbki:\n")
+  print(rownames(annotation_col)[is.na(annotation_col$Grupa)])
+  stop("Uzupełnij sample_group_map i uruchom ponownie")
+}
+
+annotation_col$Grupa <- factor(annotation_col$Grupa)
+poziomy_obecne <- levels(droplevels(annotation_col$Grupa))
+paleta <- c(WT = "#1f78b4", MT = "#e31a1c")
+annotation_colors <- list(Grupa = paleta[names(paleta) %in% poziomy_obecne])
+
+# 8. Heatmapa
+png("heatmapa_genes_filtered_ready.png", width = 1600, height = 2000, res = 200)
+pheatmap(mat,
+         scale = "row",
+         clustering_distance_rows = "euclidean",
+         clustering_distance_cols = "euclidean",
+         clustering_method = "complete",
+         show_rownames = FALSE,
+         annotation_col = annotation_col,
+         annotation_colors = annotation_colors,
+         fontsize_col = 12,
+         main = paste0("Heatmapa ", nrow(mat), " genów (top 100 p-value)"))
+dev.off()
+
+# 9. PCA
+pca <- prcomp(t(mat), scale. = TRUE)
+var_explained <- round(100 * (pca$sdev^2) / sum(pca$sdev^2), 1)
+pca_df <- data.frame(
+  PC1 = pca$x[,1],
+  PC2 = pca$x[,2],
+  Probka = rownames(pca$x),
+  Grupa = annotation_col[rownames(pca$x), "Grupa"]
+)
+
+png("PCA_genes_filtered_ready.png", width = 1600, height = 1200, res = 200)
+ggplot(pca_df, aes(PC1, PC2, color = Grupa, label = Probka)) +
+  geom_point(size = 4) +
+  geom_text(vjust = -0.6, size = 3) +
+  xlab(paste0("PC1 (", var_explained[1], "% wariancji)")) +
+  ylab(paste0("PC2 (", var_explained[2], "% wariancji)")) +
+  labs(color = "Grupa") +
+  theme_minimal() +
+  theme(legend.position = "right")
+dev.off()
+
+# 10. Zapis wyników
+res_filtered <- res %>%
+  filter(gene %in% genes_filtered) %>%
+  arrange(match(gene, genes_filtered))
+
+write.table(res_filtered, file = "DESeq2_genes_filtered_results.tsv",
+            sep = "\t", row.names = FALSE, quote = FALSE)
+
+# 11. Lista genów do DAVID
+write.table(genes_filtered,
+            file = "genes_DE_list.txt",
+            quote = FALSE,
+            row.names = FALSE,
+            col.names = FALSE)
+
+cat("Wygenerowano pliki:\n")
+cat("- heatmapa_genes_filtered_ready.png\n")
+cat("- PCA_genes_filtered_ready.png\n")
+cat("- DESeq2_genes_filtered_results.tsv\n")
+cat("- genes_DE_list.txt (lista do DAVID)\n")
